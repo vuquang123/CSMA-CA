@@ -4,14 +4,70 @@ import {
   AreaChart, Area, BarChart, Bar
 } from 'recharts';
 
-const AnalyticsDashboard = ({ throughputData, collisionRateData, backoffData, isCompact = false }) => {
-  // Format Backoff Dictionary to Array for Recharts
-  const formattedBackoff = Object.entries(backoffData)
+const AnalyticsDashboard = ({ 
+  throughputData = [], 
+  collisionRateData = [], 
+  backoffData = {}, 
+  isCompact = false, 
+  isAnalysis = false, 
+  comparisonData = [], 
+  packetSize = 2000 
+}) => {
+  const formattedBackoff = backoffData ? Object.entries(backoffData)
     .sort(([a], [b]) => Number(a) - Number(b))
     .map(([cw, count]) => ({
       name: `CW ${cw}`,
       count: count
-    }));
+    })) : [];
+
+  if (isAnalysis) {
+    return (
+      <div className="w-full h-full bg-white rounded-lg">
+        <h3 className="text-sm font-black text-slate-700 mb-4 px-2 flex items-center justify-between">
+          <span>CSMA/CA with Random Backoff (Packet Size: {packetSize})</span>
+          <div className="flex gap-4">
+             {[1,2,3,4,5].map(id => (
+                <div key={id} className="flex items-center gap-1.5">
+                   <div className={`w-3 h-0.5 rounded-full`} style={{ backgroundColor: ['#0072BD', '#D95319', '#EDB120', '#7E2F8E', '#77AC30'][id-1] }}></div>
+                   <span className="text-[10px] font-bold text-slate-500">Strategy {id}</span>
+                </div>
+             ))}
+          </div>
+        </h3>
+        <ResponsiveContainer width="100%" height="90%">
+          <LineChart data={comparisonData} margin={{ top: 20, right: 30, left: 30, bottom: 40 }}>
+            <CartesianGrid strokeDasharray="3 3" vertical={true} horizontal={true} stroke="#e2e8f0" />
+            <XAxis 
+              dataKey="n" 
+              type="number"
+              domain={[0, 200]}
+              fontSize={11} 
+              stroke="#000" 
+              tick={{ fill: '#000' }}
+              label={{ value: 'Number of Nodes (N)', position: 'insideBottom', offset: -25, fontSize: 12, fontWeight: 600, fill: '#000' }}
+            />
+            <YAxis 
+              fontSize={11} 
+              stroke="#000"
+              tick={{ fill: '#000' }}
+              domain={[0.7, 1.0]}
+              tickFormatter={(val) => val.toFixed(2)}
+              label={{ value: 'Network Utilization', angle: -90, position: 'insideLeft', offset: 10, fontSize: 12, fontWeight: 600, fill: '#000' }}
+            />
+            <Tooltip 
+              contentStyle={{ borderRadius: '0px', fontSize: '11px', border: '1px solid #ccc', fontWeight: 'bold' }}
+              labelFormatter={(n) => `N = ${n}`}
+            />
+            <Line type="linear" dataKey="strat1" name="Strategy 1" stroke="#0072BD" strokeWidth={1.5} dot={false} isAnimationActive={false} />
+            <Line type="linear" dataKey="strat2" name="Strategy 2" stroke="#D95319" strokeWidth={1.5} dot={false} isAnimationActive={false} />
+            <Line type="linear" dataKey="strat3" name="Strategy 3" stroke="#EDB120" strokeWidth={1.5} dot={false} isAnimationActive={false} />
+            <Line type="linear" dataKey="strat4" name="Strategy 4" stroke="#7E2F8E" strokeWidth={1.5} dot={false} isAnimationActive={false} />
+            <Line type="linear" dataKey="strat5" name="Strategy 5" stroke="#77AC30" strokeWidth={1.5} dot={false} isAnimationActive={false} />
+          </LineChart>
+        </ResponsiveContainer>
+      </div>
+    );
+  }
 
   const chartHeight = isCompact ? "h-60" : "h-50";
 
@@ -22,28 +78,31 @@ const AnalyticsDashboard = ({ throughputData, collisionRateData, backoffData, is
       <div className="bg-white p-1 rounded-lg shadow-sm border border-gray-100">
         <h3 className="text-xs font-bold text-gray-700 mb-1 px-1 flex items-center justify-between">
           <span>Throughput (Băng thông)</span>
-          {!isCompact && <span className="text-[10px] bg-teal-100 text-teal-800 px-2 py-0.5 rounded">Gói/s</span>}
+          {!isCompact && <span className="text-[10px] bg-teal-100 text-teal-800 px-2 py-0.5 rounded">Mbps</span>}
         </h3>
         <div className={`${chartHeight} w-full`}>
           <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={throughputData.slice(-50)} margin={{ top: 10, right: 10, left: 10, bottom: 20 }}>
+            <LineChart data={throughputData} margin={{ top: 10, right: 10, left: 10, bottom: 20 }}>
               <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#F3F4F6" />
               <XAxis 
                 dataKey="tick" 
                 fontSize={9} 
                 stroke="#9CA3AF" 
+                minTickGap={28}
+                interval="preserveStartEnd"
                 label={{ value: 'Thời gian (Ticks)', position: 'insideBottom', offset: -10, fontSize: 10, fontWeight: 'bold' }}
               />
               <YAxis 
-                allowDecimals={false} 
+                allowDecimals={true} 
                 fontSize={9} 
                 stroke="#9CA3AF"
-                label={{ value: 'Số gói thành công', angle: -90, position: 'insideLeft', offset: 0, fontSize: 9, fontWeight: 'bold' }}
+                label={{ value: 'Goodput (Mbps)', angle: -90, position: 'insideLeft', offset: 0, fontSize: 9, fontWeight: 'bold' }}
               />
               <Tooltip 
                 contentStyle={{ borderRadius: '8px', fontSize: '10px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)' }}
+                formatter={(value) => [`${Number(value).toFixed(3)} Mbps`, 'Goodput']}
               />
-              <Line type="monotone" dataKey="successes" stroke="#0D9488" strokeWidth={2} dot={false} isAnimationActive={false} />
+              <Line type="monotone" dataKey="goodputMbps" stroke="#0D9488" strokeWidth={2} dot={false} isAnimationActive={false} />
             </LineChart>
           </ResponsiveContainer>
         </div>
@@ -57,7 +116,7 @@ const AnalyticsDashboard = ({ throughputData, collisionRateData, backoffData, is
         </h3>
         <div className={`${chartHeight} w-full`}>
           <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={collisionRateData.slice(-50)} margin={{ top: 10, right: 10, left: 10, bottom: 20 }}>
+            <AreaChart data={collisionRateData} margin={{ top: 10, right: 10, left: 10, bottom: 20 }}>
               <defs>
                 <linearGradient id="colorRate" x1="0" y1="0" x2="0" y2="1">
                   <stop offset="5%" stopColor="#E11D48" stopOpacity={0.2}/>
@@ -69,6 +128,8 @@ const AnalyticsDashboard = ({ throughputData, collisionRateData, backoffData, is
                 dataKey="tick" 
                 fontSize={9} 
                 stroke="#9CA3AF"
+                minTickGap={28}
+                interval="preserveStartEnd"
                 label={{ value: 'Thời gian (Ticks)', position: 'insideBottom', offset: -10, fontSize: 10, fontWeight: 'bold' }}
               />
               <YAxis 

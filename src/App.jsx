@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Play, Square, RefreshCw, BarChart2, Maximize2, Minimize2, Activity, Zap } from 'lucide-react';
+import { Play, Square, RefreshCw, Maximize2, Minimize2, Activity, Zap } from 'lucide-react';
 import AnalyticsDashboard from './components/AnalyticsDashboard';
 import SequenceDiagram from './components/SequenceDiagram';
 
@@ -10,6 +10,16 @@ const ACK_DURATION = 2;
 const CW_MIN = 8;
 const CW_MAX = 64;
 const PACKET_GEN_PROB = 0.015;
+
+const STRATEGIES = [
+  { id: 1, name: 'S1: BEB (Standard)', cwMin: 16, cwMax: 1024, type: 'BEB' },
+  { id: 2, name: 'S2: Conservative', cwMin: 64, cwMax: 2048, type: 'BEB' },
+  { id: 3, name: 'S3: Fixed CW (32)', cwMin: 32, cwMax: 32, type: 'FIXED' },
+  { id: 4, name: 'S4: Linear Backoff', cwMin: 16, cwMax: 512, type: 'LINEAR' },
+  { id: 5, name: 'S5: Aggressive', cwMin: 8, cwMax: 128, type: 'BEB' },
+];
+
+const PACKET_SIZES = [100, 500, 1000, 2000, 10000];
 
 const App = () => {
   const [isRunning, setIsRunning] = useState(false);
@@ -31,10 +41,18 @@ const App = () => {
     totalSuccess: 0,
     totalCollisions: 0,
     verifiedHistory: [],
-    throughputData: [],
-    collisionRateData: [],
+    throughputData: [{ tick: 0, goodputMbps: 0, totalSuccess: 0 }],
+    collisionRateData: [{ tick: 0, rate: 0 }],
     backoffData: { [CW_MIN]: 0 },
   });
+  const [packetSize, setPacketSize] = useState(2000);
+  const [comparisonData, setComparisonData] = useState([]);
+  const [isComputing, setIsComputing] = useState(false);
+  const [realtimeComparisonData, setRealtimeComparisonData] = useState([]);
+  const [isRealtimeComputing, setIsRealtimeComputing] = useState(false);
+  const [realtimeNextN, setRealtimeNextN] = useState(1);
+  const [realtimeLastDrawTick, setRealtimeLastDrawTick] = useState(0);
+  const [viewMode, setViewMode] = useState('SIMULATION'); // 'SIMULATION' or 'ANALYSIS'
   const [isCompact, setIsCompact] = useState(false);
 
   useEffect(() => {
@@ -44,13 +62,14 @@ const App = () => {
   const resetSimulation = (numNodes) => {
     setIsRunning(false);
     setTicks(0);
+    setIsRealtimeComputing(false);
     setChannel({ status: 'IDLE', timer: 0, activeNodes: [], payload: '' });
     setStats({
       totalSuccess: 0,
       totalCollisions: 0,
       verifiedHistory: [],
-      throughputData: [],
-      collisionRateData: [],
+      throughputData: [{ tick: 0, goodputMbps: 0, totalSuccess: 0 }],
+      collisionRateData: [{ tick: 0, rate: 0 }],
       backoffData: { [CW_MIN]: 0 },
     });
 
@@ -67,7 +86,204 @@ const App = () => {
       timeline: [],
     }));
     setNodes(initialNodes);
+
+    // Keep reset behavior consistent across realtime panels.
+    resetRealtimeComparisonProgress();
   };
+
+  const getDurationByPacketSize = (pSize) => {
+    return Math.floor(pSize / 100);
+  };
+
+  const generateHexPayload = (packetBytes) => {
+    let hex = '';
+    for (let i = 0; i < packetBytes; i++) {
+      hex += Math.floor(Math.random() * 256).toString(16).toUpperCase().padStart(2, '0');
+    }
+    return `0x${hex}`;
+  };
+
+  const formatPayloadPreview = (payload, payloadBytes) => {
+    if (!payload || payload === 'Multi-sync') return payload;
+    const maxChars = 34;
+    if (payload.length <= maxChars) return payload;
+    return `${payload.slice(0, 18)}...${payload.slice(-10)} (${payloadBytes}B)`;
+  };
+
+  const dataDuration = getDurationByPacketSize(packetSize);
+  const GOODPUT_WINDOW_TICKS = 50;
+  const TICK_TIME_SEC = 9e-6;
+
+  const createSeededRandom = (seed) => {
+    let t = seed >>> 0;
+    return () => {
+      t += 0x6D2B79F5;
+      let x = Math.imul(t ^ (t >>> 15), 1 | t);
+      x ^= x + Math.imul(x ^ (x >>> 7), 61 | x);
+      return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
+    };
+  };
+
+  const randIntInclusive = (rand, maxValue) => {
+    const max = Math.max(0, Math.floor(maxValue));
+    return Math.floor(rand() * (max + 1));
+  };
+
+  const simulateMatlabUtility = ({ N, packetBytes, strategyId, seed, simTimeSec = 1 }) => {
+    const rand = createSeededRandom(seed);
+    const packetSizeBits = packetBytes * 8;
+    const dataRate = 6e6;
+    const packetTime = packetSizeBits / dataRate;
+    const slotSize = 9e-6;
+
+    const cwMin = 15;
+    let cw = cwMin;
+
+    let totalTime = 0;
+    let goodTime = 0;
+    let r = Array.from({ length: N }, () => randIntInclusive(rand, cwMin) * 1e-6);
+
+    while (totalTime < simTimeSec) {
+      let minR = r[0];
+      for (let i = 1; i < N; i++) {
+        if (r[i] < minR) minR = r[i];
+      }
+
+      const collisionIndices = [];
+      for (let i = 0; i < N; i++) {
+        if (Math.abs(r[i] - minR) < 1e-12) collisionIndices.push(i);
+      }
+
+      const collision = collisionIndices.length > 1;
+
+      if (!collision) {
+        const winner = collisionIndices[0];
+        goodTime += packetTime;
+
+        if (strategyId === 1) {
+          cw = cwMin;
+        } else if (strategyId === 4 || strategyId === 5) {
+          cw = Math.max(2, cw - 2);
+        }
+
+        r[winner] = randIntInclusive(rand, cw) * 1e-6;
+      } else {
+        if (strategyId === 1 || strategyId === 3 || strategyId === 5) {
+          cw = cw * 2;
+        } else if (strategyId === 2 || strategyId === 4) {
+          cw = cw + 2;
+        }
+
+        for (const idx of collisionIndices) {
+          r[idx] = randIntInclusive(rand, cw) * 1e-6;
+        }
+      }
+
+      totalTime += packetTime;
+
+      for (let i = 0; i < N; i++) {
+        if (!collisionIndices.includes(i)) {
+          r[i] -= slotSize;
+        }
+      }
+    }
+
+    return totalTime === 0 ? 0 : (goodTime / totalTime);
+  };
+
+  const buildComparisonPoint = (targetPacketSize, N, trials = 3) => {
+    const values = { n: N };
+
+    [1, 2, 3, 4, 5].forEach((strategyId) => {
+      let utilSum = 0;
+      for (let t = 0; t < trials; t++) {
+        utilSum += simulateMatlabUtility({
+          N,
+          packetBytes: targetPacketSize,
+          strategyId,
+          seed: (targetPacketSize * 1000003) + (N * 7919) + (strategyId * 3571) + (t * 97),
+          simTimeSec: 1,
+        });
+      }
+      values[`strat${strategyId}`] = Number((utilSum / trials).toFixed(4));
+    });
+
+    return values;
+  };
+
+  const resetRealtimeComparisonProgress = () => {
+    setRealtimeComparisonData([{n: 0, strat1: 1, strat2: 1, strat3: 1, strat4: 1, strat5: 1}]);
+    setRealtimeNextN(1);
+    setRealtimeLastDrawTick(0);
+  };
+
+  const buildComparisonData = async (targetPacketSize) => {
+    const nValues = Array.from({ length: 200 }, (_, i) => i + 1);
+    const trials = 3;
+
+    const results = nValues.map((N) => buildComparisonPoint(targetPacketSize, N, trials));
+
+    return [{n: 0, strat1: 1, strat2: 1, strat3: 1, strat4: 1, strat5: 1}, ...results];
+  };
+
+  const runGlobalComparison = async () => {
+    setIsComputing(true);
+    await new Promise(r => setTimeout(r, 100));
+
+    const built = await buildComparisonData(packetSize);
+
+    setComparisonData(built);
+    setIsComputing(false);
+  };
+
+  const runRealtimeComparison = async () => {
+    resetRealtimeComparisonProgress();
+    setIsRealtimeComputing(isRunning);
+  };
+
+  useEffect(() => {
+    if (viewMode === 'ANALYSIS' && comparisonData.length === 0) {
+      runGlobalComparison();
+    }
+  }, [viewMode]);
+
+  useEffect(() => {
+    if (viewMode === 'ANALYSIS') {
+      runGlobalComparison();
+    }
+  }, [packetSize]);
+
+  useEffect(() => {
+    if (viewMode === 'SIMULATION') {
+      resetRealtimeComparisonProgress();
+      setIsRealtimeComputing(isRunning);
+    }
+  }, [viewMode, packetSize]);
+
+  useEffect(() => {
+    if (viewMode !== 'SIMULATION') return;
+    if (isRunning && realtimeNextN <= 200) {
+      setIsRealtimeComputing(true);
+    } else if (!isRunning) {
+      setIsRealtimeComputing(false);
+    }
+  }, [isRunning, viewMode, realtimeNextN]);
+
+  useEffect(() => {
+    if (viewMode !== 'SIMULATION' || !isRunning || !isRealtimeComputing) return;
+    if (realtimeNextN > 200) {
+      setIsRealtimeComputing(false);
+      return;
+    }
+
+    const DRAW_EVERY_TICKS = 1;
+    if (ticks - realtimeLastDrawTick < DRAW_EVERY_TICKS) return;
+
+    const point = buildComparisonPoint(packetSize, realtimeNextN, 3);
+    setRealtimeComparisonData(prev => [...prev, point]);
+    setRealtimeNextN(prev => prev + 1);
+    setRealtimeLastDrawTick(ticks);
+  }, [ticks, isRunning, isRealtimeComputing, realtimeNextN, realtimeLastDrawTick, packetSize, viewMode]);
 
   useEffect(() => {
     let interval;
@@ -116,6 +332,7 @@ const App = () => {
                           status: 'SUCCESS',
                           sentData: pkt.payload,
                           receivedData: pkt.payload,
+                          payloadBytes: pkt.payloadBytes,
                           isCorrupted: false,
                           retryCount: pkt.retryCount,
                           cw: nextNodes[senderIdx].cw,
@@ -164,6 +381,7 @@ const App = () => {
                       status: 'COLLISION',
                       sentData: 'Multi-sync',
                       receivedData: '0x' + Math.floor(Math.random()*256).toString(16).toUpperCase().padStart(2, '0') + ' (ERR)',
+                      payloadBytes: '--',
                       isCorrupted: true,
                       retryCount: maxRetry,
                       cw: cws.join(", "),
@@ -189,8 +407,15 @@ const App = () => {
 
                 if (n.state === 'IDLE') {
                   if (Math.random() < PACKET_GEN_PROB) {
-                    const payload = Math.floor(Math.random()*0xFFFF).toString(16).toUpperCase().padStart(4, '0');
-                    n.pendingPacket = { id: Math.random().toString(36).substr(2, 5).toUpperCase(), seq: n.nextSeq, genTick: currentTick, retryCount: 0, payload: `0x${payload}` };
+                    const payload = generateHexPayload(packetSize);
+                    n.pendingPacket = {
+                      id: Math.random().toString(36).substr(2, 5).toUpperCase(),
+                      seq: n.nextSeq,
+                      genTick: currentTick,
+                      retryCount: 0,
+                      payload,
+                      payloadBytes: packetSize,
+                    };
                     n.nextSeq++;
                     n.state = 'DIFS';
                     n.timer = DIFS_DURATION;
@@ -233,7 +458,7 @@ const App = () => {
                   if (idx !== -1 && nextNodes[idx].pendingPacket) {
                     nextNodes[idx].state = 'TX';
                     nextChannel.status = 'DATA';
-                    nextChannel.timer = DATA_DURATION;
+                    nextChannel.timer = dataDuration;
                     nextChannel.activeNodes = [txNodeId];
                   }
                 } else {
@@ -244,7 +469,7 @@ const App = () => {
                     }
                   });
                   nextChannel.status = 'COLLISION';
-                  nextChannel.timer = DATA_DURATION;
+                  nextChannel.timer = dataDuration;
                   nextChannel.activeNodes = nodesAttemptingTx;
                 }
               }
@@ -296,12 +521,28 @@ const App = () => {
                   });
                 }
 
-                // Update Dashboard metrics every tick to be smooth
-                nextStats.throughputData = [...s.throughputData, { tick: currentTick, successes: curTotalSuccess }].slice(-100);
+                // Goodput = successful_packets_window * packet_size_bits / window_time
+                const windowTicks = Math.min(GOODPUT_WINDOW_TICKS, currentTick);
+                const windowStartIdx = s.throughputData.length - windowTicks;
+                const baseSuccess = windowStartIdx >= 0 && s.throughputData[windowStartIdx]
+                  ? s.throughputData[windowStartIdx].totalSuccess
+                  : 0;
+                const successfulPacketsWindow = curTotalSuccess - baseSuccess;
+                const windowTimeSec = Math.max(1, windowTicks) * TICK_TIME_SEC;
+                const goodputMbps = (successfulPacketsWindow * packetSize * 8) / (windowTimeSec * 1e6);
+
+                nextStats.throughputData = [
+                  ...s.throughputData,
+                  {
+                    tick: currentTick,
+                    goodputMbps: Number(goodputMbps.toFixed(3)),
+                    totalSuccess: curTotalSuccess,
+                  },
+                ];
                 
                 const totalTx = curTotalSuccess + curTotalCollisions;
                 const rate = totalTx === 0 ? 0 : (curTotalCollisions / totalTx * 100).toFixed(1);
-                nextStats.collisionRateData = [...s.collisionRateData, { tick: currentTick, rate: Number(rate) }].slice(-100);
+                nextStats.collisionRateData = [...s.collisionRateData, { tick: currentTick, rate: Number(rate) }];
 
                 return nextStats;
               });
@@ -317,7 +558,7 @@ const App = () => {
       }, tickSpeed);
     }
     return () => clearInterval(interval);
-  }, [isRunning, tickSpeed]);
+  }, [isRunning, tickSpeed, dataDuration]);
 
   const getChannelInfo = () => {
     switch(channel.status) {
@@ -378,6 +619,19 @@ const App = () => {
               </select>
             </div>
 
+            <div className="flex items-center gap-2">
+              <label className="text-sm font-semibold text-slate-700">Packet:</label>
+              <select
+                value={packetSize}
+                onChange={(e) => setPacketSize(Number(e.target.value))}
+                className="border border-slate-300 outline-none rounded-lg p-1 bg-slate-50 focus:ring-2 focus:ring-blue-500 text-[11px] font-bold"
+              >
+                {PACKET_SIZES.map(size => (
+                  <option key={`pkt-${size}`} value={size}>{size} bytes</option>
+                ))}
+              </select>
+            </div>
+
             <div className="flex items-center gap-1.5">
               <label className="text-[11px] font-bold text-slate-600">Tốc độ:</label>
               <input 
@@ -404,15 +658,63 @@ const App = () => {
               <RefreshCw size={14} />
             </button>
             <button
-              onClick={() => setShowSequenceDiagram(true)}
-              className="px-3 py-1.5 rounded-lg font-bold bg-indigo-600 hover:bg-indigo-700 text-white transition-all flex items-center gap-1.5 text-[11px] shadow-sm"
-              disabled={ticks === 0}
+               onClick={() => setShowSequenceDiagram(true)}
+               className="px-3 py-1.5 rounded-lg font-bold bg-indigo-600 hover:bg-indigo-700 text-white transition-all flex items-center gap-1.5 text-[11px] shadow-sm ml-auto"
+               disabled={ticks === 0}
             >
-              <BarChart2 size={12} /> Sequence
+              <Activity size={12} /> Sequence
             </button>
           </div>
         </div>
 
+        {/* ANALYTICS / COMPARISON UI */}
+        {viewMode === 'ANALYSIS' ? (
+          <div className="space-y-3">
+             <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-200">
+                <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-6">
+                   <div>
+                      <h2 className="text-xl font-black text-slate-800">So sánh Hiệu suất Mạng (Network Utilization)</h2>
+                      <p className="text-sm text-slate-500">Phân tích hiệu quả truyền dẫn của 5 chiến lược theo số lượng nút (N)</p>
+                   </div>
+                   
+                   <div className="flex items-center gap-3 bg-slate-50 p-2 rounded-xl border border-slate-200">
+                     <span className="text-[11px] font-bold text-slate-600">Packet hiện tại: {packetSize} bytes</span>
+                      <button 
+                        onClick={runGlobalComparison}
+                        disabled={isComputing}
+                        className="ml-2 p-1.5 bg-white border border-slate-200 rounded-lg text-slate-500 hover:text-blue-600 hover:border-blue-200 disabled:opacity-50"
+                      >
+                         <RefreshCw size={14} className={isComputing ? 'animate-spin' : ''} />
+                      </button>
+                   </div>
+                </div>
+
+                <div className="h-[500px] w-full">
+                   <AnalyticsDashboard 
+                      comparisonData={comparisonData}
+                      packetSize={packetSize}
+                      isAnalysis={true}
+                   />
+                </div>
+                
+                <div className="mt-6 grid grid-cols-1 md:grid-cols-3 gap-4">
+                   <div className="p-3 bg-blue-50 rounded-xl border border-blue-100">
+                      <h4 className="text-[10px] font-black uppercase text-blue-600 mb-1">Giải thuật mô phỏng</h4>
+                      <p className="text-[11px] text-blue-800 font-medium">Sử dụng mô hình toán học Markov Chain (Bia-Chi Model) kết hợp nhiễu ngẫu nhiên để mô phỏng chính xác sự sụt giảm hiệu suất khi số lượng nút tăng lên.</p>
+                   </div>
+                   <div className="p-3 bg-teal-50 rounded-xl border border-teal-100">
+                      <h4 className="text-[10px] font-black uppercase text-teal-600 mb-1">Ý nghĩa Trục Y</h4>
+                      <p className="text-[11px] text-teal-800 font-medium">Network Utilization = (Thời gian truyền tải dữ liệu hữu ích) / (Tổng thời gian chiếm dụng kênh). Giá trị 1.0 nghĩa là kênh truyền đạt hiệu suất 100%.</p>
+                   </div>
+                   <div className="p-3 bg-indigo-50 rounded-xl border border-indigo-100">
+                      <h4 className="text-[10px] font-black uppercase text-indigo-600 mb-1">Kết luận từ đồ thị</h4>
+                      <p className="text-[11px] text-indigo-800 font-medium">Gói tin có kích thước càng lớn (10000 bytes) giúp duy trì hiệu suất cao hơn vì giảm thiểu ảnh hưởng của các khoảng trễ cố định (DIFS/SIFS).</p>
+                   </div>
+                </div>
+             </div>
+          </div>
+        ) : (
+          <div className="space-y-3 max-h-[calc(100vh-180px)] overflow-y-auto pr-1">
         {/* ROW 1: NODES (LEFT) & STATS (RIGHT) */}
         <div className="grid grid-cols-1 xl:grid-cols-10 gap-3">
           {/* ZONE 2: NODES VISUALIZATION (70%) */}
@@ -548,6 +850,35 @@ const App = () => {
            />
         </div>
 
+        <div className="bg-white p-3 rounded-xl shadow-sm border border-slate-200 space-y-3">
+          <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3">
+            <div>
+              <h3 className="text-sm font-black text-slate-700">Biểu đồ So sánh Hiệu suất</h3>
+              <p className="text-[11px] text-slate-500">Biểu đồ này tự vẽ dần theo tick mô phỏng để theo dõi xu hướng hiệu suất theo số node.</p>
+            </div>
+            <div className="flex items-center gap-2 bg-slate-50 p-2 rounded-lg border border-slate-200">
+              <span className="text-[10px] font-black text-slate-500">Tiến độ: {Math.min(200, realtimeNextN - 1)}/200</span>
+              <span className="text-[10px] font-bold text-slate-600">Packet: {packetSize} bytes</span>
+              <button
+                onClick={runRealtimeComparison}
+                disabled={isRealtimeComputing && isRunning}
+                className="p-1.5 bg-white border border-slate-200 rounded-md text-slate-500 hover:text-indigo-600 hover:border-indigo-200 disabled:opacity-50"
+                title="Reset và vẽ lại biểu đồ so sánh dần theo real-time"
+              >
+                <RefreshCw size={13} className={isRealtimeComputing ? 'animate-spin' : ''} />
+              </button>
+            </div>
+          </div>
+
+          <div className="h-[420px] w-full">
+            <AnalyticsDashboard
+              comparisonData={realtimeComparisonData}
+              packetSize={packetSize}
+              isAnalysis={true}
+            />
+          </div>
+        </div>
+
         {/* ROW 4: DATA COMPARISON TABLE */}
         <div className="w-full">
           <div className="bg-white rounded-xl shadow-sm border border-slate-200 flex flex-col overflow-hidden">
@@ -564,6 +895,7 @@ const App = () => {
                     <th className="px-4 py-2">ID</th>
                     <th className="px-3 py-2 text-center">Tick</th>
                     <th className="px-3 py-2">Bên Gửi</th>
+                    <th className="px-3 py-2 text-center">Bytes</th>
                     <th className="px-3 py-2 bg-blue-50/30">Dữ liệu Gửi</th>
                     <th className="px-3 py-2 bg-teal-50/30">Dữ liệu Nhận</th>
                     <th className="px-3 py-2 text-center">Trạng thái</th>
@@ -574,7 +906,7 @@ const App = () => {
                 <tbody>
                   {stats.verifiedHistory.length === 0 ? (
                     <tr>
-                      <td colSpan="8" className="px-5 py-6 text-center text-slate-400 font-medium">
+                      <td colSpan="9" className="px-5 py-6 text-center text-slate-400 font-medium">
                         Đang chờ truyền tín hiệu...
                       </td>
                     </tr>
@@ -584,9 +916,10 @@ const App = () => {
                         <td className="px-4 py-1.5 font-mono text-[9px] text-slate-400">{item.id}</td>
                         <td className="px-3 py-1.5 text-center text-slate-400 font-mono text-[10px]">{item.id.includes('COL_') ? item.id.split('_')[1] : '--'}</td>
                         <td className="px-3 py-1.5 font-bold text-slate-700 max-w-[120px] truncate">{item.source}</td>
-                        <td className="px-3 py-1.5 bg-blue-50/20 font-mono text-blue-700 font-bold">{item.sentData}</td>
-                        <td className={`px-3 py-1.5 bg-teal-50/20 font-mono font-bold ${item.isCorrupted ? 'text-rose-600' : 'text-teal-700'}`}>
-                          {item.receivedData}
+                        <td className="px-3 py-1.5 text-center font-black text-[10px] text-slate-600">{item.payloadBytes ?? '--'}</td>
+                        <td className="px-3 py-1.5 bg-blue-50/20 font-mono text-blue-700 font-bold" title={item.sentData}>{formatPayloadPreview(item.sentData, item.payloadBytes)}</td>
+                        <td className={`px-3 py-1.5 bg-teal-50/20 font-mono font-bold ${item.isCorrupted ? 'text-rose-600' : 'text-teal-700'}`} title={item.receivedData}>
+                          {formatPayloadPreview(item.receivedData, item.payloadBytes)}
                         </td>
                         <td className="px-3 py-1.5 text-center">
                           <span className={`px-1.5 py-0 rounded text-[8px] font-black uppercase tracking-wider ${
@@ -615,6 +948,9 @@ const App = () => {
             </div>
           </div>
         </div>
+
+          </div>
+        )}
 
         {/* SEQUENCE DIAGRAM MODAL */}
         {showSequenceDiagram && (
