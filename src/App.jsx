@@ -12,11 +12,11 @@ const CW_MAX = 64;
 const PACKET_GEN_PROB = 0.015;
 
 const STRATEGIES = [
-  { id: 1, name: 'S1: BEB (Standard)', cwMin: 16, cwMax: 1024, type: 'BEB' },
-  { id: 2, name: 'S2: Conservative', cwMin: 64, cwMax: 2048, type: 'BEB' },
-  { id: 3, name: 'S3: Fixed CW (32)', cwMin: 32, cwMax: 32, type: 'FIXED' },
-  { id: 4, name: 'S4: Linear Backoff', cwMin: 16, cwMax: 512, type: 'LINEAR' },
-  { id: 5, name: 'S5: Aggressive', cwMin: 8, cwMax: 128, type: 'BEB' },
+  { id: 1, name: 'S1: 802.11 (Standard)', cwMin: 16, cwMax: 1024, type: 'BEB' },
+  { id: 2, name: 'S2: AIMD', cwMin: 64, cwMax: 2048, type: 'AIMD' },
+  { id: 3, name: 'S3: MIMD', cwMin: 32, cwMax: 1024, type: 'MIMD' },
+  { id: 4, name: 'S4: AIAD', cwMin: 16, cwMax: 512, type: 'AIAD' },
+  { id: 5, name: 'S5: MIAD', cwMin: 8, cwMax: 128, type: 'MIAD' },
 ];
 
 const PACKET_SIZES = [100, 500, 1000, 2000, 10000];
@@ -136,7 +136,8 @@ const App = () => {
     const packetTime = packetSizeBits / dataRate;
     const slotSize = 9e-6;
 
-    const cwMin = 15;
+    const cwMinMap = { 1: 16, 2: 64, 3: 32, 4: 16, 5: 8 };
+    const cwMin = cwMinMap[strategyId] || 15;
     let cw = cwMin;
 
     let totalTime = 0;
@@ -162,6 +163,8 @@ const App = () => {
 
         if (strategyId === 1) {
           cw = cwMin;
+        } else if (strategyId === 2 || strategyId === 3) {
+          cw = Math.max(cwMin, Math.floor(cw / 2));
         } else if (strategyId === 4 || strategyId === 5) {
           cw = Math.max(2, cw - 2);
         }
@@ -694,6 +697,7 @@ const App = () => {
                       comparisonData={comparisonData}
                       packetSize={packetSize}
                       isAnalysis={true}
+                      strategies={STRATEGIES}
                    />
                 </div>
                 
@@ -875,6 +879,7 @@ const App = () => {
               comparisonData={realtimeComparisonData}
               packetSize={packetSize}
               isAnalysis={true}
+              strategies={STRATEGIES}
             />
           </div>
         </div>

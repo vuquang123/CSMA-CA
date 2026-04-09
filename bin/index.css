@@ -1,0 +1,59 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ẨN THANH CUỘN LỚN BÊN PHẢI */
+html, body {
+  overflow: hidden;
+  height: 100%;
+}
+
+::-webkit-scrollbar {
+  display: none;
+}
+
+* {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.strip-pattern {
+  background-image: repeating-linear-gradient(
+    45deg,
+    rgba(255, 255, 255, 0.4),
+    rgba(255, 255, 255, 0.4) 10px,
+    transparent 10px,
+    transparent 20px
+  );
+}
+
+/* THE WIRE: PHYSICAL MEDIUM ANIMATIONS */
+@keyframes wire-flow {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(100%); }
+}
+
+@keyframes wire-glitch {
+  0%, 100% { transform: translateY(0); }
+  25% { transform: translateY(-1.5px) skewX(2deg); }
+  50% { transform: translateY(1.5px) skewX(-2deg); }
+  75% { transform: translateY(-0.5px); }
+}
+
+.wire-tx-spark {
+  background: linear-gradient(90deg, transparent, #2dd4bf, #fff, #2dd4bf, transparent);
+  animation: wire-flow 1.5s infinite linear;
+}
+
+.wire-collision-pulse {
+  animation: wire-glitch 0.15s infinite;
+}
+
+.wire-idle-pulse {
+  animation: pulse 4s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 0.4; }
+  50% { opacity: 0.1; }
+}

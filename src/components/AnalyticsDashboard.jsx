@@ -11,7 +11,8 @@ const AnalyticsDashboard = ({
   isCompact = false, 
   isAnalysis = false, 
   comparisonData = [], 
-  packetSize = 2000 
+  packetSize = 2000,
+  strategies = []
 }) => {
   const formattedBackoff = backoffData ? Object.entries(backoffData)
     .sort(([a], [b]) => Number(a) - Number(b))
@@ -29,7 +30,7 @@ const AnalyticsDashboard = ({
              {[1,2,3,4,5].map(id => (
                 <div key={id} className="flex items-center gap-1.5">
                    <div className={`w-3 h-0.5 rounded-full`} style={{ backgroundColor: ['#0072BD', '#D95319', '#EDB120', '#7E2F8E', '#77AC30'][id-1] }}></div>
-                   <span className="text-[10px] font-bold text-slate-500">Strategy {id}</span>
+                   <span className="text-[10px] font-bold text-slate-500">{strategies && strategies[id-1] ? strategies[id-1].name : `Strategy ${id}`}</span>
                 </div>
              ))}
           </div>
@@ -50,7 +51,8 @@ const AnalyticsDashboard = ({
               fontSize={11} 
               stroke="#000"
               tick={{ fill: '#000' }}
-              domain={[0.7, 1.0]}
+              domain={[(dataMin) => Math.floor(dataMin * 20) / 20, 1]}
+              tickCount={7}
               tickFormatter={(val) => val.toFixed(2)}
               label={{ value: 'Network Utilization', angle: -90, position: 'insideLeft', offset: 10, fontSize: 12, fontWeight: 600, fill: '#000' }}
             />
@@ -58,11 +60,11 @@ const AnalyticsDashboard = ({
               contentStyle={{ borderRadius: '0px', fontSize: '11px', border: '1px solid #ccc', fontWeight: 'bold' }}
               labelFormatter={(n) => `N = ${n}`}
             />
-            <Line type="linear" dataKey="strat1" name="Strategy 1" stroke="#0072BD" strokeWidth={1.5} dot={false} isAnimationActive={false} />
-            <Line type="linear" dataKey="strat2" name="Strategy 2" stroke="#D95319" strokeWidth={1.5} dot={false} isAnimationActive={false} />
-            <Line type="linear" dataKey="strat3" name="Strategy 3" stroke="#EDB120" strokeWidth={1.5} dot={false} isAnimationActive={false} />
-            <Line type="linear" dataKey="strat4" name="Strategy 4" stroke="#7E2F8E" strokeWidth={1.5} dot={false} isAnimationActive={false} />
-            <Line type="linear" dataKey="strat5" name="Strategy 5" stroke="#77AC30" strokeWidth={1.5} dot={false} isAnimationActive={false} />
+            <Line type="linear" dataKey="strat1" name={strategies && strategies[0] ? strategies[0].name : "Strategy 1"} stroke="#0072BD" strokeWidth={1.5} dot={false} isAnimationActive={false} />
+            <Line type="linear" dataKey="strat2" name={strategies && strategies[1] ? strategies[1].name : "Strategy 2"} stroke="#D95319" strokeWidth={1.5} dot={false} isAnimationActive={false} />
+            <Line type="linear" dataKey="strat3" name={strategies && strategies[2] ? strategies[2].name : "Strategy 3"} stroke="#EDB120" strokeWidth={1.5} dot={false} isAnimationActive={false} />
+            <Line type="linear" dataKey="strat4" name={strategies && strategies[3] ? strategies[3].name : "Strategy 4"} stroke="#7E2F8E" strokeWidth={1.5} dot={false} isAnimationActive={false} />
+            <Line type="linear" dataKey="strat5" name={strategies && strategies[4] ? strategies[4].name : "Strategy 5"} stroke="#77AC30" strokeWidth={1.5} dot={false} isAnimationActive={false} />
           </LineChart>
         </ResponsiveContainer>
       </div>
