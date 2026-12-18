@@ -1,18 +1,48 @@
-## Getting Started
+# IEEE 802.11 CSMA/CA Interactive Network Simulator
 
-Welcome to the VS Code Java world. Here is a guideline to help you get started to write Java code in Visual Studio Code.
+Interactive web application built with **React**, **Vite**, **Tailwind CSS**, **Recharts**, and **Mermaid** to visualize and analyze the **CSMA/CA (Carrier Sense Multiple Access with Collision Avoidance)** MAC protocol in real time.
 
-## Folder Structure
+*(Ứng dụng web mô phỏng trực quan giao thức truy nhập kênh truyền IEEE 802.11 CSMA/CA, minh họa cơ chế DIFS/SIFS/ACK, backoff lũy thừa nhị phân và theo dõi Goodput / Collision Rate theo thời gian thực.)*
 
-The workspace contains two folders by default, where:
+---
 
-- `src`: the folder to maintain sources
-- `lib`: the folder to maintain dependencies
+## Protocol Parameters & Simulation Model
 
-Meanwhile, the compiled output files will be generated in the `bin` folder by default.
+Core MAC timing and contention parameters implemented in the simulator (see [CSMA_CA_Simulation_Logic.md](CSMA_CA_Simulation_Logic.md) for full equations):
 
-> If you want to customize the folder structure, open `.vscode/settings.json` and update the related settings there.
+| Parameter | Value / Formula | Description |
+| :--- | :--- | :--- |
+| `DIFS_DURATION` | `3 ticks` | Distributed Inter-Frame Space before channel contention |
+| `SIFS_DURATION` | `1 tick` | Short Inter-Frame Space before `ACK` |
+| `ACK_DURATION` | `2 ticks` | Acknowledgement frame duration |
+| `CW_MIN` / `CW_MAX` | `8` / `64` | Binary exponential backoff contention window bounds |
+| `PACKET_GEN_PROB` | `0.015` | Per-tick packet arrival probability |
+| Packet Sizes | `100, 500, 1000, 2000, 10000` bytes | `DATA_DURATION = floor(packetBytes / 100)` ticks |
+| `TICK_TIME_SEC` | `9e-6 s` (`9 µs`) | Simulated slot duration |
 
-## Dependency Management
+### Key Performance Metrics
+- **Sliding-Window Goodput (Mbps):** Computed over the latest `W = 50` ticks (`GOODPUT_WINDOW_TICKS`):
+  $$\text{Goodput (Mbps)} = \frac{\text{successful\_packets\_window} \times \text{packetSize (bytes)} \times 8}{W \times 9 \times 10^{-6} \times 10^{6}}$$
+- **Collision Rate:** Tracks channel contention and collision events as station count and packet sizes scale.
 
-The `JAVA PROJECTS` view allows you to manage your dependencies. More details can be found [here](https://github.com/microsoft/vscode-java-dependency#manage-dependencies).
+---
+
+## Tech Stack
+
+- **Frontend:** React 18, Vite 8, Tailwind CSS 3
+- **Visualization:** Recharts (real-time Goodput & Collision charts), Mermaid (protocol state & sequence diagrams), Lucide Icons
+
+---
+
+## Quick Start
+
+```bash
+npm install
+npm run dev
+```
+
+To build for production:
+
+```bash
+npm run build
+```
